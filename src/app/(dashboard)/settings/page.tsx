@@ -46,6 +46,7 @@ const NOTIFICATION_EVENTS = [
   { key: 'housekeeping_complete', label: 'Housekeeping Completed' },
   { key: 'room_maintenance', label: 'Room Maintenance Alert' },
   { key: 'cancellation', label: 'Reservation Cancelled' },
+  { key: 'checkin_reminder', label: 'Check-in Reminder (2 days before arrival)' },
 ]
 
 interface PaymentMethod {
