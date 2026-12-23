@@ -18,8 +18,8 @@ import { renderCalendar } from '@/lib/availabilityImage'
 // Vercel Hobby limit of one run per day per cron. Shows no guest names, payments
 // or revenue: only open / booked.
 //
-// - Sends to each distinct Telegram chat once, even when both branches use the
-//   same group. The send is claimed in `availability_digests` BEFORE posting so a
+// - Sends to the marketing group only (see MARKETING_CHAT), once per run: the
+//   send is claimed in `availability_digests` BEFORE posting so a
 //   retried run cannot double-post; a failed send releases the claim.
 // - `?dry=1`            report what would be sent, send nothing, claim nothing
 // - `?kind=plan|weekend` send that message now regardless of the weekday
@@ -30,6 +30,9 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 type Kind = 'plan' | 'weekend'
+
+/** "Onlyone support marketing" group. Set MARKETING_TELEGRAM_CHAT_ID on Vercel to change it without a deploy of code. */
+const MARKETING_CHAT = process.env.MARKETING_TELEGRAM_CHAT_ID || '-5372034164'
 
 async function loadCalendars(admin: ReturnType<typeof createAdminClient>, today: string): Promise<BranchCalendar[]> {
   const start = addDays(today, -dowMon(today))
@@ -111,15 +114,16 @@ export async function GET(request: NextRequest) {
   const caption = buildCaption(today, calendars)
   const forDate = kind === 'weekend' ? (weekend?.date ?? today) : today
 
-  // One send per distinct chat — both branches may share one marketing group.
+  // The digest is for marketing, so it goes to the marketing group — not to the
+  // branches' operations chat. It posts with the hotel's existing bot (which is a
+  // member of the group); the group id is not a secret, and an env var overrides it.
   const { data: settings, error: sErr } = await admin.from('hotel_settings')
-    .select('hotel_name, telegram_bot_token, telegram_chat_id, telegram_enabled').eq('telegram_enabled', true)
+    .select('telegram_bot_token').eq('telegram_enabled', true)
   if (sErr) return NextResponse.json({ ok: false, error: sErr.message }, { status: 500 })
+  const token = (settings ?? []).map(s => s.telegram_bot_token).find(Boolean)
   const targets = new Map<string, { token: string; chat: string }>()
-  for (const s of settings ?? []) {
-    if (s.telegram_bot_token && s.telegram_chat_id) targets.set(`${s.telegram_bot_token}|${s.telegram_chat_id}`, { token: s.telegram_bot_token, chat: String(s.telegram_chat_id) })
-  }
-  if (targets.size === 0) return NextResponse.json({ ok: true, today, kind, sent: [], note: 'no branch has Telegram enabled with a bot token and chat' })
+  if (token) targets.set(MARKETING_CHAT, { token, chat: MARKETING_CHAT })
+  if (targets.size === 0) return NextResponse.json({ ok: true, today, kind, sent: [], note: 'no branch has Telegram enabled with a bot token' })
 
   if (dry) {
     return NextResponse.json({
