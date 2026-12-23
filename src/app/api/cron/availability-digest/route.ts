@@ -18,7 +18,7 @@ import { renderCalendar } from '@/lib/availabilityImage'
 // Vercel Hobby limit of one run per day per cron. Shows no guest names, payments
 // or revenue: only open / booked.
 //
-// - Sends to the marketing group only (see MARKETING_CHAT), once per run: the
+// - Sends to the marketing group (MARKETING_CHAT) and the operations chat from Settings, once each: the
 //   send is claimed in `availability_digests` BEFORE posting so a
 //   retried run cannot double-post; a failed send releases the claim.
 // - `?dry=1`            report what would be sent, send nothing, claim nothing
@@ -114,15 +114,20 @@ export async function GET(request: NextRequest) {
   const caption = buildCaption(today, calendars)
   const forDate = kind === 'weekend' ? (weekend?.date ?? today) : today
 
-  // The digest is for marketing, so it goes to the marketing group — not to the
-  // branches' operations chat. It posts with the hotel's existing bot (which is a
-  // member of the group); the group id is not a secret, and an env var overrides it.
+  // Two audiences: the marketing group, and the operations chat(s) each branch has
+  // set in Settings. All post with the hotel's existing bot (a member of each group).
+  // Keyed by chat id, so a chat shared by both branches is sent to once.
   const { data: settings, error: sErr } = await admin.from('hotel_settings')
-    .select('telegram_bot_token').eq('telegram_enabled', true)
+    .select('telegram_bot_token, telegram_chat_id').eq('telegram_enabled', true)
   if (sErr) return NextResponse.json({ ok: false, error: sErr.message }, { status: 500 })
   const token = (settings ?? []).map(s => s.telegram_bot_token).find(Boolean)
   const targets = new Map<string, { token: string; chat: string }>()
-  if (token) targets.set(MARKETING_CHAT, { token, chat: MARKETING_CHAT })
+  if (token) {
+    targets.set(MARKETING_CHAT, { token, chat: MARKETING_CHAT })
+    for (const s of settings ?? []) {
+      if (s.telegram_chat_id) targets.set(String(s.telegram_chat_id), { token: s.telegram_bot_token || token, chat: String(s.telegram_chat_id) })
+    }
+  }
   if (targets.size === 0) return NextResponse.json({ ok: true, today, kind, sent: [], note: 'no branch has Telegram enabled with a bot token' })
 
   if (dry) {
